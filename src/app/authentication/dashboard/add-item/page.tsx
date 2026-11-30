@@ -1,7 +1,5 @@
 'use client';
 
-import AdminCheck from '@/app/Auth/Admin/AdminCheck';
-import type { InventoryStatus, SkinType } from '@/models/productsSchema';
 import type { ChangeEvent, FormEvent, ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import {
@@ -19,6 +17,8 @@ import {
   FiUpload,
   FiVideo,
 } from 'react-icons/fi';
+import AdminCheck from '@/app/Auth/Admin/AdminCheck';
+import type { InventoryStatus, SkinType } from '@/models/productsSchema';
 
 // ============================================================================
 // Types & Constants
@@ -74,9 +74,20 @@ const COSMETICS_CATEGORIES = [
   'Gift Sets',
 ] as const;
 
-const SKIN_TYPES: SkinType[] = ['All', 'Oily', 'Dry', 'Combination', 'Sensitive', 'Normal'];
+const SKIN_TYPES: SkinType[] = [
+  'All',
+  'Oily',
+  'Dry',
+  'Combination',
+  'Sensitive',
+  'Normal',
+];
 
-const INVENTORY_STATUSES: InventoryStatus[] = ['In Stock', 'Out of Stock', 'Discontinued'];
+const INVENTORY_STATUSES: InventoryStatus[] = [
+  'In Stock',
+  'Out of Stock',
+  'Discontinued',
+];
 
 function generateDefaultSku(): string {
   const randomDigits = Math.floor(100000 + Math.random() * 900000);
@@ -119,7 +130,8 @@ export default function AddProductPage(): ReactElement {
   const [basePrice, setBasePrice] = useState<string>('');
   const [discountPrice, setDiscountPrice] = useState<string>('');
   const [stock, setStock] = useState<string>('25');
-  const [inventoryStatus, setInventoryStatus] = useState<InventoryStatus>('In Stock');
+  const [inventoryStatus, setInventoryStatus] =
+    useState<InventoryStatus>('In Stock');
   const [shippingWeight, setShippingWeight] = useState<string>('');
   const [lengthCm, setLengthCm] = useState<string>('');
   const [widthCm, setWidthCm] = useState<string>('');
@@ -162,7 +174,7 @@ export default function AddProductPage(): ReactElement {
   // Skin Type toggle
   const handleToggleSkinType = (skin: SkinType): void => {
     setSelectedSkinTypes((prev) =>
-      prev.includes(skin) ? prev.filter((item) => item !== skin) : [...prev, skin],
+      prev.includes(skin) ? prev.filter((item) => item !== skin) : [...prev, skin]
     );
   };
 
@@ -172,13 +184,19 @@ export default function AddProductPage(): ReactElement {
   };
   const handleAddBullet = (): void => setBulletPoints((prev) => [...prev, '']);
   const handleRemoveBullet = (index: number): void => {
-    setBulletPoints((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== index) : ['']));
+    setBulletPoints((prev) =>
+      prev.length > 1 ? prev.filter((_, i) => i !== index) : ['']
+    );
   };
 
   // Specifications handlers
-  const handleSpecChange = (index: number, field: 'key' | 'value', value: string): void => {
+  const handleSpecChange = (
+    index: number,
+    field: 'key' | 'value',
+    value: string
+  ): void => {
     setSpecifications((prev) =>
-      prev.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
+      prev.map((row, i) => (i === index ? { ...row, [field]: value } : row))
     );
   };
   const handleAddSpec = (): void => {
@@ -204,8 +222,14 @@ export default function AddProductPage(): ReactElement {
     ]);
   };
 
-  const handleVariantChange = (index: number, field: keyof VariantFormRow, value: string): void => {
-    setVariants((prev) => prev.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
+  const handleVariantChange = (
+    index: number,
+    field: keyof VariantFormRow,
+    value: string
+  ): void => {
+    setVariants((prev) =>
+      prev.map((row, i) => (i === index ? { ...row, [field]: value } : row))
+    );
   };
 
   const handleRemoveVariant = (index: number): void => {
@@ -227,7 +251,7 @@ export default function AddProductPage(): ReactElement {
     setVideoPreview(file ? URL.createObjectURL(file) : '');
   };
 
-  // Direct signed upload to Cloudinary (`/auto/upload`)
+  // Direct signed upload to Cloudinary via `/api/products/upload`
   const uploadToCloudinary = async (file: File): Promise<string> => {
     const signRes = await fetch('/api/products/upload', { cache: 'no-store' });
     const signData = (await signRes.json()) as CloudinarySignResponse;
@@ -256,7 +280,7 @@ export default function AddProductPage(): ReactElement {
       {
         method: 'POST',
         body: formData,
-      },
+      }
     );
 
     const result = (await uploadRes.json()) as {
@@ -272,7 +296,9 @@ export default function AddProductPage(): ReactElement {
   };
 
   // Publish product to MongoDB (`/api/products/add`)
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+  const handleSubmit = async (
+    event: FormEvent<HTMLFormElement>
+  ): Promise<void> => {
     event.preventDefault();
     setErrorMessage('');
     setSuccessMessage('');
@@ -311,7 +337,9 @@ export default function AddProductPage(): ReactElement {
 
     if (!imageFile && !imageUrl.trim()) {
       setActiveTab('media');
-      setErrorMessage('Images & Video: Please upload a Main Photo or paste an Image URL.');
+      setErrorMessage(
+        'Images & Video: Please upload a Main Photo or paste an Image URL.'
+      );
       return;
     }
 
@@ -384,7 +412,10 @@ export default function AddProductPage(): ReactElement {
         ...(finalVideoUrl ? { videoUrl: finalVideoUrl } : {}),
         specifications: cleanedSpecs,
         cosmeticsDetails: {
-          skinType: selectedSkinTypes.length > 0 ? selectedSkinTypes : (['All'] as SkinType[]),
+          skinType:
+            selectedSkinTypes.length > 0
+              ? selectedSkinTypes
+              : (['All'] as SkinType[]),
           ingredients: ingredients.trim() || undefined,
           howToUse: howToUse.trim() || undefined,
           countryOfOrigin: countryOfOrigin.trim() || undefined,
@@ -452,7 +483,9 @@ export default function AddProductPage(): ReactElement {
       setVideoUrl('');
       setActiveTab('vital');
     } catch (error: unknown) {
-      setErrorMessage(error instanceof Error ? error.message : 'Could not publish product.');
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Could not publish product.'
+      );
     } finally {
       setSubmitting(false);
       setUploadStep('');
@@ -464,7 +497,8 @@ export default function AddProductPage(): ReactElement {
   const activeVidPreview = videoPreview || videoUrl.trim();
   const parsedBase = Number(basePrice || 0);
   const parsedOffer = Number(discountPrice || 0);
-  const displayPrice = parsedOffer > 0 && parsedOffer < parsedBase ? parsedOffer : parsedBase;
+  const displayPrice =
+    parsedOffer > 0 && parsedOffer < parsedBase ? parsedOffer : parsedBase;
   const discountPct =
     parsedBase > 0 && parsedOffer > 0 && parsedOffer < parsedBase
       ? Math.round(((parsedBase - parsedOffer) / parsedBase) * 100)
@@ -549,7 +583,8 @@ export default function AddProductPage(): ReactElement {
                       Vital Product Information
                     </h2>
                     <p className='text-xs text-ink-muted'>
-                      Core catalog identifiers displayed at the top of the product listing.
+                      Core catalog identifiers displayed at the top of the product
+                      listing.
                     </p>
                   </div>
 
@@ -669,7 +704,8 @@ export default function AddProductPage(): ReactElement {
                       Description &amp; About This Item
                     </h2>
                     <p className='text-xs text-ink-muted'>
-                      Amazon-style bullet points appear right next to the main product photo.
+                      Amazon-style bullet points appear right next to the main
+                      product photo.
                     </p>
                   </div>
 
@@ -707,7 +743,9 @@ export default function AddProductPage(): ReactElement {
                         <input
                           type='text'
                           value={point}
-                          onChange={(e) => handleBulletChange(index, e.target.value)}
+                          onChange={(e) =>
+                            handleBulletChange(index, e.target.value)
+                          }
                           placeholder={`Bullet point ${index + 1} (e.g. Long-lasting smudge-proof matte formula)`}
                           className='w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-brand/30'
                         />
@@ -726,7 +764,9 @@ export default function AddProductPage(): ReactElement {
                   {/* Technical Specifications */}
                   <div className='rounded-2xl border border-line bg-card-mint/40 p-4 space-y-3'>
                     <div className='flex items-center justify-between'>
-                      <h3 className='text-sm font-bold text-ink'>Technical Specifications Table</h3>
+                      <h3 className='text-sm font-bold text-ink'>
+                        Technical Specifications Table
+                      </h3>
                       <button
                         type='button'
                         onClick={handleAddSpec}
@@ -741,14 +781,18 @@ export default function AddProductPage(): ReactElement {
                         <input
                           type='text'
                           value={spec.key}
-                          onChange={(e) => handleSpecChange(index, 'key', e.target.value)}
+                          onChange={(e) =>
+                            handleSpecChange(index, 'key', e.target.value)
+                          }
                           placeholder='Attribute (e.g. Volume)'
                           className='w-1/2 rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-brand/30'
                         />
                         <input
                           type='text'
                           value={spec.value}
-                          onChange={(e) => handleSpecChange(index, 'value', e.target.value)}
+                          onChange={(e) =>
+                            handleSpecChange(index, 'value', e.target.value)
+                          }
                           placeholder='Value (e.g. 100ml)'
                           className='w-1/2 rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-brand/30'
                         />
@@ -774,7 +818,8 @@ export default function AddProductPage(): ReactElement {
                       Offer, Pricing &amp; Fulfillment (BDT ৳)
                     </h2>
                     <p className='text-xs text-ink-muted'>
-                      Set retail pricing in Bangladesh Taka, inventory count, and parcel dimensions.
+                      Set retail pricing in Bangladesh Taka, inventory count, and
+                      parcel dimensions.
                     </p>
                   </div>
 
@@ -831,7 +876,9 @@ export default function AddProductPage(): ReactElement {
                       <select
                         id='inventoryStatus'
                         value={inventoryStatus}
-                        onChange={(e) => setInventoryStatus(e.target.value as InventoryStatus)}
+                        onChange={(e) =>
+                          setInventoryStatus(e.target.value as InventoryStatus)
+                        }
                         className={inputClass}
                       >
                         {INVENTORY_STATUSES.map((status) => (
@@ -844,7 +891,9 @@ export default function AddProductPage(): ReactElement {
                   </div>
 
                   <div className='rounded-2xl border border-line bg-surface-muted p-4 space-y-4'>
-                    <h3 className='text-sm font-bold text-ink'>Package Weight &amp; Dimensions</h3>
+                    <h3 className='text-sm font-bold text-ink'>
+                      Package Weight &amp; Dimensions
+                    </h3>
 
                     <div className='grid grid-cols-2 sm:grid-cols-4 gap-3'>
                       <div>
@@ -926,7 +975,8 @@ export default function AddProductPage(): ReactElement {
                       Cosmetics Attributes &amp; Variations
                     </h2>
                     <p className='text-xs text-ink-muted'>
-                      Specify skin suitability, origin, and optional shade/volume child variants.
+                      Specify skin suitability, origin, and optional shade/volume
+                      child variants.
                     </p>
                   </div>
 
@@ -1027,7 +1077,8 @@ export default function AddProductPage(): ReactElement {
                           Product Variations (Shades / Volumes)
                         </h3>
                         <p className='text-xs text-ink-muted'>
-                          Optional: Add multiple shades or pack sizes under this listing.
+                          Optional: Add multiple shades or pack sizes under this
+                          listing.
                         </p>
                       </div>
                       <button
@@ -1061,28 +1112,36 @@ export default function AddProductPage(): ReactElement {
                           <input
                             type='text'
                             value={variant.sku}
-                            onChange={(e) => handleVariantChange(index, 'sku', e.target.value)}
+                            onChange={(e) =>
+                              handleVariantChange(index, 'sku', e.target.value)
+                            }
                             placeholder='Variant SKU *'
                             className={inputClass}
                           />
                           <input
                             type='text'
                             value={variant.shade}
-                            onChange={(e) => handleVariantChange(index, 'shade', e.target.value)}
+                            onChange={(e) =>
+                              handleVariantChange(index, 'shade', e.target.value)
+                            }
                             placeholder='Shade (e.g. Ruby Rose)'
                             className={inputClass}
                           />
                           <input
                             type='text'
                             value={variant.volume}
-                            onChange={(e) => handleVariantChange(index, 'volume', e.target.value)}
+                            onChange={(e) =>
+                              handleVariantChange(index, 'volume', e.target.value)
+                            }
                             placeholder='Volume (e.g. 50ml)'
                             className={inputClass}
                           />
                           <input
                             type='text'
                             value={variant.finish}
-                            onChange={(e) => handleVariantChange(index, 'finish', e.target.value)}
+                            onChange={(e) =>
+                              handleVariantChange(index, 'finish', e.target.value)
+                            }
                             placeholder='Finish (e.g. Matte)'
                             className={inputClass}
                           />
@@ -1090,7 +1149,9 @@ export default function AddProductPage(): ReactElement {
                             type='number'
                             min={1}
                             value={variant.price}
-                            onChange={(e) => handleVariantChange(index, 'price', e.target.value)}
+                            onChange={(e) =>
+                              handleVariantChange(index, 'price', e.target.value)
+                            }
                             placeholder='Price (৳) *'
                             className={inputClass}
                           />
@@ -1098,7 +1159,9 @@ export default function AddProductPage(): ReactElement {
                             type='number'
                             min={0}
                             value={variant.stock}
-                            onChange={(e) => handleVariantChange(index, 'stock', e.target.value)}
+                            onChange={(e) =>
+                              handleVariantChange(index, 'stock', e.target.value)
+                            }
                             placeholder='Stock'
                             className={inputClass}
                           />
@@ -1117,8 +1180,8 @@ export default function AddProductPage(): ReactElement {
                       Product Images &amp; Video (Cloudinary)
                     </h2>
                     <p className='text-xs text-ink-muted'>
-                      Upload high-resolution photos on a clean background and an optional demo
-                      video.
+                      Upload high-resolution photos on a clean background and an
+                      optional demo video.
                     </p>
                   </div>
 
@@ -1269,7 +1332,9 @@ export default function AddProductPage(): ReactElement {
                   disabled={submitting}
                   className='rounded-full bg-brand hover:bg-brand-hover disabled:opacity-50 px-7 py-2.5 text-sm font-bold text-brand-foreground shadow-sm transition cursor-pointer'
                 >
-                  {submitting ? uploadStep || 'Publishing...' : 'Save & Publish Product'}
+                  {submitting
+                    ? uploadStep || 'Publishing...'
+                    : 'Save & Publish Product'}
                 </button>
               </div>
             </div>
@@ -1322,13 +1387,17 @@ export default function AddProductPage(): ReactElement {
                       ৳ {displayPrice > 0 ? displayPrice.toLocaleString() : '0'}
                     </span>
                     {discountPct > 0 && (
-                      <del className='text-xs text-ink-muted'>৳ {parsedBase.toLocaleString()}</del>
+                      <del className='text-xs text-ink-muted'>
+                        ৳ {parsedBase.toLocaleString()}
+                      </del>
                     )}
                   </div>
 
                   <div className='flex items-center justify-between pt-1 text-[11px] text-ink-muted'>
                     <span>SKU: {sku || 'Pending'}</span>
-                    <span className='text-emerald-700 font-semibold'>{inventoryStatus}</span>
+                    <span className='text-emerald-700 font-semibold'>
+                      {inventoryStatus}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1344,11 +1413,15 @@ export default function AddProductPage(): ReactElement {
                   <li
                     key={check.label}
                     className={`flex items-center gap-2 text-xs ${
-                      check.done ? 'text-emerald-700 font-medium' : 'text-ink-muted'
+                      check.done
+                        ? 'text-emerald-700 font-medium'
+                        : 'text-ink-muted'
                     }`}
                   >
                     <FiCheckCircle
-                      className={check.done ? 'text-emerald-600 shrink-0' : 'opacity-30 shrink-0'}
+                      className={
+                        check.done ? 'text-emerald-600 shrink-0' : 'opacity-30 shrink-0'
+                      }
                     />
                     <span>{check.label}</span>
                   </li>
