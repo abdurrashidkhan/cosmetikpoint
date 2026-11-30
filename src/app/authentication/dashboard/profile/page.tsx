@@ -8,11 +8,11 @@ import { useState, useSyncExternalStore } from 'react';
 import type { IconType } from 'react-icons';
 import { FiEdit2 } from 'react-icons/fi';
 import {
-    HiOutlineCamera,
-    HiOutlineLocationMarker,
-    HiOutlineMail,
-    HiOutlinePhone,
-    HiOutlineShieldCheck,
+  HiOutlineCamera,
+  HiOutlineLocationMarker,
+  HiOutlineMail,
+  HiOutlinePhone,
+  HiOutlineShieldCheck,
 } from 'react-icons/hi';
 
 // ============================================================================
@@ -127,7 +127,7 @@ export default function AdminProfile(): ReactNode {
   return (
     <AdminCheck>
       {/* Note: If rendered inside DashboardLayout, you can reduce `pt-36` to `pt-4` */}
-      <div className='max-w-5xl mx-auto space-y-6 animate-fadeIn pt-36'>
+      <div className='max-w-5xl mx-auto space-y-6 animate-fadeIn '>
         {/* Header Section */}
         <div className='bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden relative'>
           <div className='h-40 md:h-48 bg-linear-to-r from-rose-500 to-pink-600 relative'>

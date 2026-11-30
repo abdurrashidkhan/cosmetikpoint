@@ -6,7 +6,13 @@ import mongoose, { Schema, type Model, type Types } from 'mongoose';
 
 export type InventoryStatus = 'In Stock' | 'Out of Stock' | 'Discontinued';
 
-export type SkinType = 'All' | 'Oily' | 'Dry' | 'Combination' | 'Sensitive' | 'Normal';
+export type SkinType =
+  | 'All'
+  | 'Oily'
+  | 'Dry'
+  | 'Combination'
+  | 'Sensitive'
+  | 'Normal';
 
 export interface IProductVariant {
   sku: string;
@@ -55,9 +61,10 @@ export interface IProduct {
   stock: number;
   inventoryStatus: InventoryStatus;
 
-  // 5. Media
+  // 5. Media (Images & Cloudinary Video)
   mainImage: string;
   gallery: string[];
+  videoUrl?: string;
 
   // 6. Product Specifications & Cosmetics Details
   specifications: IProductSpecification[];
@@ -124,7 +131,7 @@ const specificationSchema = new Schema<IProductSpecification>(
     key: { type: String, required: true, trim: true },
     value: { type: String, required: true, trim: true },
   },
-  { _id: false },
+  { _id: false }
 );
 
 // ============================================================================
@@ -162,9 +169,10 @@ const productSchema = new Schema<IProduct>(
       default: 'In Stock',
     },
 
-    // 5. Media
+    // 5. Media (Images & Cloudinary Video)
     mainImage: { type: String, required: true, trim: true },
     gallery: { type: [String], default: [] },
+    videoUrl: { type: String, trim: true, default: '' },
 
     // 6. Product Specifications & Cosmetics Details
     specifications: { type: [specificationSchema], default: [] },
@@ -208,11 +216,16 @@ const productSchema = new Schema<IProduct>(
   },
   {
     timestamps: true,
-  },
+  }
 );
 
 // Text Search Index for Cosmetik Point storefront search bar
-productSchema.index({ title: 'text', description: 'text', brand: 'text', tags: 'text' });
+productSchema.index({
+  title: 'text',
+  description: 'text',
+  brand: 'text',
+  tags: 'text',
+});
 
 const Product: Model<IProduct> =
   (mongoose.models.Product as Model<IProduct>) ||

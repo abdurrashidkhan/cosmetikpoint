@@ -1,7 +1,9 @@
 'use client';
 
+import AdminCheck from '@/app/Auth/Admin/AdminCheck';
+import { useTheme } from '@/context/ThemeContext/ThemeContext';
 import type { FormEvent, ReactElement } from 'react';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import {
   FiCheck,
   FiCheckCircle,
@@ -12,8 +14,6 @@ import {
   FiShield,
   FiTruck,
 } from 'react-icons/fi';
-import AdminCheck from '@/app/Auth/Admin/AdminCheck';
-import { buildGradientFromHex, useTheme } from '@/context/ThemeContext/ThemeContext';
 
 // ============================================================================
 // Types & Defaults
@@ -48,21 +48,55 @@ const DEFAULT_SETTINGS: StoreSettings = {
 };
 
 const SETTINGS_STORAGE_KEY = 'cosmetikpoint-store-settings';
+const SETTINGS_EVENT = 'cosmetikpoint-settings-change';
 
-function loadInitialSettings(): StoreSettings {
-  if (typeof window === 'undefined') {
-    return DEFAULT_SETTINGS;
+// ============================================================================
+// External Store Helpers (Prevents hydration & Next.js 16 instant errors)
+// ============================================================================
+
+let cachedRawSettings: string | null = null;
+let cachedParsedSettings: StoreSettings = DEFAULT_SETTINGS;
+
+function subscribeToSettings(callback: () => void): () => void {
+  window.addEventListener('storage', callback);
+  window.addEventListener(SETTINGS_EVENT, callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener(SETTINGS_EVENT, callback);
+  };
+}
+
+function getSettingsSnapshot(): StoreSettings {
+  const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+  if (raw === cachedRawSettings) {
+    return cachedParsedSettings;
   }
+
+  cachedRawSettings = raw;
+  if (!raw) {
+    cachedParsedSettings = DEFAULT_SETTINGS;
+    return cachedParsedSettings;
+  }
+
   try {
-    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    return {
+    cachedParsedSettings = {
       ...DEFAULT_SETTINGS,
       ...(JSON.parse(raw) as Partial<StoreSettings>),
     };
   } catch {
-    return DEFAULT_SETTINGS;
+    cachedParsedSettings = DEFAULT_SETTINGS;
   }
+
+  return cachedParsedSettings;
+}
+
+function getServerSettingsSnapshot(): StoreSettings {
+  return DEFAULT_SETTINGS;
+}
+
+function createSafeGradient(hex: string): string {
+  const safeHex = /^#[0-9a-fA-F]{6}$/.test(hex.trim()) ? hex.trim() : '#ec6c86';
+  return `linear-gradient(135deg, ${safeHex}55 0%, ${safeHex} 58%, ${safeHex}dd 100%)`;
 }
 
 // ============================================================================
@@ -70,28 +104,46 @@ function loadInitialSettings(): StoreSettings {
 // ============================================================================
 
 export default function SettingsPage(): ReactElement {
-  const { theme, customColor, setTheme, setCustomColor, themes } = useTheme();
-  const [settings, setSettings] = useState<StoreSettings>(loadInitialSettings);
+  const { theme, customColor = '#ec6c86', setTheme, setCustomColor, themes } = useTheme();
+
+  const storedSettings = useSyncExternalStore(
+    subscribeToSettings,
+    getSettingsSnapshot,
+    getServerSettingsSnapshot,
+  );
+
+  // Local draft overrides while editing
+  const [draft, setDraft] = useState<Partial<StoreSettings>>({});
   const [savedNotice, setSavedNotice] = useState<string>('');
+
+  const settings: StoreSettings = { ...storedSettings, ...draft };
 
   const handleFieldChange = <K extends keyof StoreSettings>(
     key: K,
     value: StoreSettings[K],
   ): void => {
-    setSettings((prev) => ({ ...prev, [key]: value }));
+    setDraft((prev) => ({ ...prev, [key]: value }));
     if (savedNotice) setSavedNotice('');
   };
 
   const handleSaveSettings = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    const serialized = JSON.stringify(settings);
+    cachedRawSettings = serialized;
+    cachedParsedSettings = settings;
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, serialized);
+    window.dispatchEvent(new Event(SETTINGS_EVENT));
+    setDraft({});
     setSavedNotice('Store settings & theme preferences saved successfully!');
   };
 
   const handleResetDefaults = (): void => {
-    setSettings(DEFAULT_SETTINGS);
-    setTheme('rose-blossom');
+    cachedRawSettings = null;
+    cachedParsedSettings = DEFAULT_SETTINGS;
     window.localStorage.removeItem(SETTINGS_STORAGE_KEY);
+    window.dispatchEvent(new Event(SETTINGS_EVENT));
+    setDraft({});
+    setTheme('rose-blossom');
     setSavedNotice('Settings reset to Cosmetik Point defaults.');
   };
 
@@ -165,6 +217,10 @@ export default function SettingsPage(): ReactElement {
             <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3'>
               {themes.map((item) => {
                 const isSelected = theme === item.id;
+                const swatchGradient =
+                  'previewGradient' in item && item.previewGradient
+                    ? item.previewGradient
+                    : createSafeGradient(item.previewColor);
 
                 return (
                   <button
@@ -181,7 +237,7 @@ export default function SettingsPage(): ReactElement {
                     <div className='flex items-center justify-between mb-3'>
                       <span
                         className='h-9 w-16 rounded-full border border-black/10 shadow-xs'
-                        style={{ backgroundImage: item.previewGradient }}
+                        style={{ backgroundImage: swatchGradient }}
                       />
                       {isSelected && (
                         <span className='inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand text-brand-foreground text-xs'>
@@ -208,7 +264,7 @@ export default function SettingsPage(): ReactElement {
               <div className='flex items-center gap-3'>
                 <span
                   className='h-10 w-10 rounded-full border border-black/10 shrink-0 shadow-xs'
-                  style={{ backgroundImage: buildGradientFromHex(customColor) }}
+                  style={{ backgroundImage: createSafeGradient(customColor) }}
                 />
                 <div>
                   <p className='font-display text-sm font-bold text-ink'>
@@ -229,7 +285,7 @@ export default function SettingsPage(): ReactElement {
                     id='custom-color-picker'
                     type='color'
                     value={customColor}
-                    onChange={(e) => setCustomColor(e.target.value)}
+                    onChange={(e) => setCustomColor?.(e.target.value)}
                     className='h-6 w-6 cursor-pointer rounded-full border-0 bg-transparent p-0'
                   />
                   <span className='font-mono uppercase'>{customColor}</span>
