@@ -1,38 +1,57 @@
+'use client';
+
+import { useTheme } from '@/context/ThemeContext/ThemeContext';
 import Link from 'next/link';
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { BsFillTelephoneFill } from 'react-icons/bs';
 import { HiOutlineMail } from 'react-icons/hi';
 
-// ============================================================================
-// Component: Top announcement & contact bar above the main Navbar
-// ============================================================================
+const DEFAULT_SUPPORT_PHONE = '+8801617-XXXXXX';
+const DEFAULT_SUPPORT_EMAIL = 'support@example.com';
 
 export function TopBar(): ReactElement {
+  const { siteSettings } = useTheme();
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  const supportPhone = isMounted
+    ? siteSettings.supportPhone || DEFAULT_SUPPORT_PHONE
+    : DEFAULT_SUPPORT_PHONE;
+
+  const supportEmail = isMounted
+    ? siteSettings.supportEmail || DEFAULT_SUPPORT_EMAIL
+    : DEFAULT_SUPPORT_EMAIL;
+
+  const cleanPhone = supportPhone.replace(/[^+\d]/g, '');
+
   return (
-    <div className='bg-[#0F3460] py-3'>
+    <div className='bg-[#0F3460] py-2.5'>
       <div className='container mx-auto px-4'>
         <div className='flex items-center justify-between'>
-          {/* Left: Store Phone & Support Email */}
+          {/* Left: Dynamic Store Phone & Support Email from Dashboard */}
           <div className='flex items-center gap-3 md:gap-8'>
             <a
-              href='tel:+8801617000000'
-              className='text-white hover:text-rose-200 transition-colors flex items-center text-sm sm:text-base gap-2.5'
+              href={`tel:${cleanPhone || '+8801617000000'}`}
+              className='text-white hover:text-rose-200 transition-colors flex items-center text-xs sm:text-sm gap-2'
             >
               <BsFillTelephoneFill className='shrink-0' />
-              <span>+8801617-XXXXXX</span>
+              <span>{supportPhone}</span>
             </a>
 
             <a
-              href='mailto:support@Cosmetik Point.com'
-              className='text-white hover:text-rose-200 transition-colors flex items-center text-sm sm:text-base gap-2.5'
+              href={`mailto:${supportEmail}`}
+              className='text-white hover:text-rose-200 transition-colors flex items-center text-xs sm:text-sm gap-2'
             >
-              <HiOutlineMail className='text-[22px] shrink-0' />
-              <span>support@Cosmetik Point.com</span>
+              <HiOutlineMail className='text-lg shrink-0' />
+              <span>{supportEmail}</span>
             </a>
           </div>
 
-          {/* Right: Quick Help Links (Desktop) */}
-          <div className='hidden md:flex items-center gap-8 text-white text-sm'>
+          {/* Right: Quick Help Links */}
+          <div className='hidden md:flex items-center gap-6 text-white text-xs'>
             <Link href='/support' className='hover:text-rose-200 transition-colors'>
               FAQ&apos;s
             </Link>
