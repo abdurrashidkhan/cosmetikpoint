@@ -6,7 +6,12 @@ import LoginWithGoogle from '@/Components/authentication/Google/LoginWithGoogle'
 import Loading from '@/Components/Common/Loading';
 import { useAuth } from '@/hooks/useAuth';
 import { FirebaseError } from 'firebase/app';
-import { signInWithEmailAndPassword } from 'firebase/auth';
+import {
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { FormEvent, ReactElement } from 'react';
@@ -21,16 +26,12 @@ interface LoginFieldErrors {
   password?: string;
 }
 
-const EMAIL_PATTERN =
-  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*$/;
+const EMAIL_PATTERN = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*$/;
 
 // ============================================================================
 // Helper Functions
 // ============================================================================
 
-/**
- * Ensures redirect path is internal to prevent open-redirect vulnerabilities.
- */
 function getSafeRedirectPath(rawFrom: string | null): string {
   if (rawFrom && rawFrom.startsWith('/') && !rawFrom.startsWith('//')) {
     return rawFrom;
@@ -38,9 +39,6 @@ function getSafeRedirectPath(rawFrom: string | null): string {
   return '/';
 }
 
-/**
- * Converts Firebase Auth error codes into user-friendly error messages.
- */
 function getLoginErrorMessage(error: unknown): string {
   if (error instanceof FirebaseError) {
     switch (error.code) {
@@ -49,7 +47,7 @@ function getLoginErrorMessage(error: unknown): string {
       case 'auth/wrong-password':
         return 'Invalid email or password. Please try again.';
       case 'auth/too-many-requests':
-        return 'Too many failed attempts. Please try again later.';
+        return 'Too many attempts. Please wait a few minutes and try again.';
       case 'auth/user-disabled':
         return 'This account has been disabled.';
       default:
@@ -63,7 +61,7 @@ function getLoginErrorMessage(error: unknown): string {
 }
 
 // ============================================================================
-// Inner Login Component (Reads `useSearchParams` inside Suspense)
+// Inner Login Component
 // ============================================================================
 
 function LoginContent(): ReactElement {
@@ -71,28 +69,28 @@ function LoginContent(): ReactElement {
   const searchParams = useSearchParams();
   const redirectPath = getSafeRedirectPath(searchParams.get('from'));
 
-  // Auth listener via our Firebase 13 + React 19 compatible custom hook
-  const {
-    user: currentUser,
-    loading: authLoading,
-    error: authStateError,
-  } = useAuth();
+  const { user: currentUser, loading: authLoading, error: authStateError } = useAuth();
 
   // Form & UI states
   const [userEmail, setUserEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
   const [loginError, setLoginError] = useState<string>('');
+  const [infoMessage, setInfoMessage] = useState<string>('');
+  const [unverifiedUser, setUnverifiedUser] = useState<User | null>(null);
+  const [resendingEmail, setResendingEmail] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  // Redirect already-authenticated users (wait if a form submission & DB sync is in progress)
+  // Redirect ONLY if authenticated AND verified (or OAuth provider like Google/Facebook)
   useEffect(() => {
-    if (!authLoading && !submitting && currentUser) {
-      router.replace(redirectPath);
+    if (!authLoading && !submitting && currentUser && !unverifiedUser) {
+      const isPasswordProvider = currentUser.providerData[0]?.providerId === 'password';
+      if (!isPasswordProvider || currentUser.emailVerified) {
+        router.replace(redirectPath);
+      }
     }
-  }, [authLoading, submitting, currentUser, router, redirectPath]);
+  }, [authLoading, submitting, currentUser, unverifiedUser, router, redirectPath]);
 
-  // Validate inputs before calling Firebase Auth
   const validateForm = (): boolean => {
     const errors: LoginFieldErrors = {};
     const trimmedEmail = userEmail.trim();
@@ -113,12 +111,12 @@ function LoginContent(): ReactElement {
     return Object.keys(errors).length === 0;
   };
 
-  // Sign in with email and password, then sync user to MongoDB
-  const handleFormSubmit = async (
-    event: FormEvent<HTMLFormElement>
-  ): Promise<void> => {
+  // Sign in with email/password, block if email not verified yet
+  const handleFormSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     setLoginError('');
+    setInfoMessage('');
+    setUnverifiedUser(null);
 
     if (!validateForm()) {
       return;
@@ -126,16 +124,21 @@ function LoginContent(): ReactElement {
 
     setSubmitting(true);
     try {
-      const credential = await signInWithEmailAndPassword(
-        auth,
-        userEmail.trim(),
-        password
-      );
+      const credential = await signInWithEmailAndPassword(auth, userEmail.trim(), password);
 
       const loggedInUser = credential.user;
 
       if (loggedInUser) {
-        // Sync user with MongoDB so existing Firebase users are also saved in DB
+        // Security Check: Require Gmail/Email verification before granting access
+        if (!loggedInUser.emailVerified) {
+          setUnverifiedUser(loggedInUser);
+          setLoginError(
+            'Your email is not verified yet. Please verify your email via Gmail before logging in.',
+          );
+          return;
+        }
+
+        // Sync verified user with MongoDB
         if (loggedInUser.email) {
           try {
             const res = await fetch('/api/users/create-account', {
@@ -167,7 +170,29 @@ function LoginContent(): ReactElement {
     }
   };
 
-  // Show loading spinner while checking auth state or signing in
+  // Send a fresh verification email to the user's Gmail
+  const handleResendVerification = async (): Promise<void> => {
+    if (!unverifiedUser) return;
+
+    setResendingEmail(true);
+    setLoginError('');
+    setInfoMessage('');
+
+    try {
+      await sendEmailVerification(unverifiedUser);
+      const targetEmail = unverifiedUser.email;
+      await signOut(auth);
+      setUnverifiedUser(null);
+      setInfoMessage(
+        `Verification link sent to ${targetEmail}! Please check your Gmail (or Spam), verify your email, and then log in again.`,
+      );
+    } catch (error: unknown) {
+      setLoginError(getLoginErrorMessage(error));
+    } finally {
+      setResendingEmail(false);
+    }
+  };
+
   if (authLoading || submitting) {
     return <Loading />;
   }
@@ -175,14 +200,14 @@ function LoginContent(): ReactElement {
   const displayError = loginError || authStateError?.message || '';
 
   return (
-    <div className='flex flex-col justify-center items-center min-h-screen pt-28 pb-10 px-4 bg-gray-50 text-black'>
+    <div className='flex flex-col justify-center items-center min-h-screen pt-28 pb-10 px-4 bg-surface-muted text-ink font-sans'>
       {/* Main Container */}
-      <div className='bg-white border border-gray-300 p-6 w-full max-w-sm rounded-md shadow-lg'>
+      <div className='bg-surface border border-line p-6 w-full max-w-sm rounded-3xl shadow-lg'>
         {/* Cosmetik Point Brand Heading */}
-        <h1 className='text-center text-3xl font-bold font-serif text-gray-900 mb-2'>
+        <h1 className='text-center text-3xl font-bold font-display text-ink mb-2'>
           Cosmetik Point
         </h1>
-        <p className='text-center text-gray-500 text-sm mb-6'>
+        <p className='text-center text-ink-muted text-sm mb-6'>
           Sign in to your beauty &amp; skincare account
         </p>
 
@@ -198,12 +223,10 @@ function LoginContent(): ReactElement {
               value={userEmail}
               onChange={(e) => setUserEmail(e.target.value)}
               placeholder='Email address'
-              className='block w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500 focus:outline-none bg-white text-gray-900'
+              className='block w-full px-3.5 py-2.5 border border-line rounded-2xl focus:ring-2 focus:ring-brand/30 focus:border-brand focus:outline-none bg-surface-muted text-ink text-sm'
             />
             {fieldErrors.userEmail && (
-              <p className='text-red-500 text-sm mt-1'>
-                {fieldErrors.userEmail}
-              </p>
+              <p className='text-red-500 text-xs mt-1'>{fieldErrors.userEmail}</p>
             )}
           </div>
 
@@ -217,19 +240,40 @@ function LoginContent(): ReactElement {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder='Password'
-              className='block w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500 focus:outline-none bg-white text-gray-900'
+              className='block w-full px-3.5 py-2.5 border border-line rounded-2xl focus:ring-2 focus:ring-brand/30 focus:border-brand focus:outline-none bg-surface-muted text-ink text-sm'
             />
             {fieldErrors.password && (
-              <p className='text-red-500 text-sm mt-1'>
-                {fieldErrors.password}
-              </p>
+              <p className='text-red-500 text-xs mt-1'>{fieldErrors.password}</p>
             )}
           </div>
 
-          {/* Firebase Error Alert */}
+          {/* Unverified / Error Alert + Resend Verification Button */}
           {displayError && (
-            <p role='alert' className='text-red-600 text-sm text-center'>
-              {displayError}
+            <div
+              role='alert'
+              className='rounded-2xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 text-center space-y-2'
+            >
+              <p>{displayError}</p>
+              {unverifiedUser && (
+                <button
+                  type='button'
+                  disabled={resendingEmail}
+                  onClick={handleResendVerification}
+                  className='inline-block rounded-full bg-brand hover:bg-brand-hover text-brand-foreground px-4 py-1.5 font-semibold transition cursor-pointer disabled:opacity-50'
+                >
+                  {resendingEmail ? 'Sending link...' : 'Resend Verification Email'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Success Info Notice */}
+          {infoMessage && (
+            <p
+              role='status'
+              className='rounded-2xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-700 text-center font-medium'
+            >
+              {infoMessage}
             </p>
           )}
 
@@ -237,7 +281,7 @@ function LoginContent(): ReactElement {
           <button
             type='submit'
             disabled={submitting}
-            className='w-full bg-blue-600 text-white py-2 rounded-md font-semibold hover:bg-blue-700 focus:ring-2 focus:ring-blue-400 focus:outline-none disabled:opacity-50 transition-all cursor-pointer'
+            className='w-full bg-brand hover:bg-brand-hover text-brand-foreground py-2.5 rounded-full font-semibold focus:ring-2 focus:ring-brand/40 focus:outline-none disabled:opacity-50 transition-all cursor-pointer'
           >
             Log in
           </button>
@@ -245,34 +289,31 @@ function LoginContent(): ReactElement {
 
         {/* Divider */}
         <div className='flex items-center my-4'>
-          <div className='grow h-px bg-gray-300' />
-          <span className='text-gray-400 text-sm px-2'>OR</span>
-          <div className='grow h-px bg-gray-300' />
+          <div className='grow h-px bg-line' />
+          <span className='text-ink-muted text-xs px-2'>OR</span>
+          <div className='grow h-px bg-line' />
         </div>
 
         {/* Social Login Buttons */}
-        <div className='text-[#0095F6] font-semibold text-center flex items-center justify-center gap-5'>
+        <div className='text-center flex items-center justify-center gap-5'>
           <LoginWithGoogle />
-          <strong className='text-gray-400'>||</strong>
+          <strong className='text-ink-muted'>||</strong>
           <LoginWithFb />
         </div>
       </div>
 
       {/* Sign-up & Forgot Password Links */}
       <div className='mt-6 text-center flex flex-col items-center gap-2'>
-        <p className='text-sm'>
+        <p className='text-sm text-ink-muted'>
           Don&apos;t have an account?{' '}
           <Link
             href='/authentication/create-account'
-            className='text-blue-600 font-medium hover:underline'
+            className='text-brand font-semibold hover:underline'
           >
             Sign up
           </Link>
         </p>
-        <Link
-          href='/password/forget'
-          className='text-sm text-blue-600 cursor-pointer hover:underline'
-        >
+        <Link href='/password/forget' className='text-sm text-brand cursor-pointer hover:underline'>
           Forgot password?
         </Link>
       </div>
@@ -282,8 +323,6 @@ function LoginContent(): ReactElement {
 
 // ============================================================================
 // Exported Page Component
-// Wrapped in Suspense because Next.js 16 (cacheComponents: true) requires it
-// whenever `useSearchParams()` is used.
 // ============================================================================
 
 export default function Login(): ReactElement {

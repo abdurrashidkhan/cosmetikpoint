@@ -4,7 +4,15 @@ import mongoose, { Schema, type Model } from 'mongoose';
 // Types & Interfaces
 // ============================================================================
 
-export type UserRole = 'user' | 'customer' | 'seller' | 'moderator' | 'admin';
+export type UserRole =
+  | 'user'
+  | 'customer'
+  | 'seller'
+  | 'moderator'
+  | 'admin'
+  | 'developer'
+  | 'ceo'
+  | 'founder';
 
 export interface IUser {
   displayName: string;
@@ -42,17 +50,16 @@ const usersSchema = new Schema<IUser>(
     role: {
       type: String,
       required: true,
-      enum: ['user', 'customer', 'seller', 'moderator', 'admin'],
+      enum: ['user', 'customer', 'seller', 'moderator', 'admin', 'developer', 'ceo', 'founder'],
       default: 'user',
     },
   },
   {
     timestamps: true,
-  }
+  },
 );
 
 const Users: Model<IUser> =
-  (mongoose.models.users as Model<IUser>) ||
-  mongoose.model<IUser>('users', usersSchema);
+  (mongoose.models.users as Model<IUser>) || mongoose.model<IUser>('users', usersSchema);
 
 export default Users;

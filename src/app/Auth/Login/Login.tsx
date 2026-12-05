@@ -1,43 +1,37 @@
 'use client';
 
-import Loading from '@/Components/Common/Loading';
-import UseToken from '@/Components/Hook/UseToken';
 import { auth } from '@/app/firebase.init';
+import LoginWithFb from '@/Components/authentication/Facebbok/LoginWithFb';
+import LoginWithGoogle from '@/Components/authentication/Google/LoginWithGoogle';
+import Loading from '@/Components/Common/Loading';
+import { useAuth } from '@/hooks/useAuth';
 import { FirebaseError } from 'firebase/app';
 import {
-    browserLocalPersistence,
-    browserSessionPersistence,
-    setPersistence,
-    signInWithEmailAndPassword,
-    type UserCredential,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signOut,
+  type User,
 } from 'firebase/auth';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { FormEvent, ReactElement } from 'react';
-import { Suspense, useState } from 'react';
-import FacebookLogin from '../FacebookLogin/FacebookLogin';
-import SocialLogin from '../SocialLogin/SocialLogin';
-import './Login.css';
+import { Suspense, useEffect, useState } from 'react';
 
 // ============================================================================
 // Types & Constants
 // ============================================================================
 
-interface LoginFormErrors {
-  email?: string;
+interface LoginFieldErrors {
+  userEmail?: string;
   password?: string;
 }
 
-// Standard email validation regex
 const EMAIL_PATTERN = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*$/;
 
 // ============================================================================
 // Helper Functions
 // ============================================================================
 
-/**
- * Prevents open-redirect attacks by ensuring redirect paths are internal.
- */
 function getSafeRedirectPath(rawFrom: string | null): string {
   if (rawFrom && rawFrom.startsWith('/') && !rawFrom.startsWith('//')) {
     return rawFrom;
@@ -45,10 +39,7 @@ function getSafeRedirectPath(rawFrom: string | null): string {
   return '/';
 }
 
-/**
- * Maps Firebase Auth error codes to user-friendly messages.
- */
-function getFirebaseErrorMessage(error: unknown): string {
+function getLoginErrorMessage(error: unknown): string {
   if (error instanceof FirebaseError) {
     switch (error.code) {
       case 'auth/invalid-credential':
@@ -56,7 +47,7 @@ function getFirebaseErrorMessage(error: unknown): string {
       case 'auth/wrong-password':
         return 'Invalid email or password. Please try again.';
       case 'auth/too-many-requests':
-        return 'Too many failed attempts. Please try again later.';
+        return 'Too many attempts. Please wait a few minutes and try again.';
       case 'auth/user-disabled':
         return 'This account has been disabled.';
       default:
@@ -70,213 +61,268 @@ function getFirebaseErrorMessage(error: unknown): string {
 }
 
 // ============================================================================
-// Inner Login Component (Reads searchParams inside Suspense)
+// Inner Login Component
 // ============================================================================
 
 function LoginContent(): ReactElement {
   const router = useRouter();
   const searchParams = useSearchParams();
-
-  // Read `?from=/some-page` safely in Next.js App Router
   const redirectPath = getSafeRedirectPath(searchParams.get('from'));
 
-  // Form & Auth states
-  const [email, setEmail] = useState<string>('');
+  const { user: currentUser, loading: authLoading, error: authStateError } = useAuth();
+
+  // Form & UI states
+  const [userEmail, setUserEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
-  const [rememberMe, setRememberMe] = useState<boolean>(true);
-  const [fieldErrors, setFieldErrors] = useState<LoginFormErrors>({});
-  const [authError, setAuthError] = useState<string>('');
-  const [loading, setLoading] = useState<boolean>(false);
-  const [userCredential, setUserCredential] = useState<UserCredential | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
+  const [loginError, setLoginError] = useState<string>('');
+  const [infoMessage, setInfoMessage] = useState<string>('');
+  const [unverifiedUser, setUnverifiedUser] = useState<User | null>(null);
+  const [resendingEmail, setResendingEmail] = useState<boolean>(false);
+  const [submitting, setSubmitting] = useState<boolean>(false);
 
-  // Sync Firebase user with backend JWT / MongoDB user collection
-  UseToken(userCredential);
+  // Redirect ONLY if authenticated AND verified (or OAuth provider like Google/Facebook)
+  useEffect(() => {
+    if (!authLoading && !submitting && currentUser && !unverifiedUser) {
+      const isPasswordProvider = currentUser.providerData[0]?.providerId === 'password';
+      if (!isPasswordProvider || currentUser.emailVerified) {
+        router.replace(redirectPath);
+      }
+    }
+  }, [authLoading, submitting, currentUser, unverifiedUser, router, redirectPath]);
 
-  // Validate form inputs before calling Firebase
   const validateForm = (): boolean => {
-    const errors: LoginFormErrors = {};
-    const trimmedEmail = email.trim();
+    const errors: LoginFieldErrors = {};
+    const trimmedEmail = userEmail.trim();
 
     if (!trimmedEmail) {
-      errors.email = 'Email is required';
+      errors.userEmail = 'Email is required';
     } else if (!EMAIL_PATTERN.test(trimmedEmail)) {
-      errors.email = 'Enter a valid email address';
+      errors.userEmail = 'Enter a valid email address';
     }
 
-    // Only check length on login so existing passwords with symbols still work
     if (!password) {
-      errors.password = 'Please enter your password';
+      errors.password = 'Password is required';
     } else if (password.length < 6) {
-      errors.password = 'Minimum 6 characters required';
+      errors.password = 'Password must be at least 6 characters';
     }
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   };
 
-  // Handle email & password sign-in
+  // Sign in with email/password, block if email not verified yet
   const handleFormSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    setAuthError('');
+    setLoginError('');
+    setInfoMessage('');
+    setUnverifiedUser(null);
 
     if (!validateForm()) {
       return;
     }
 
-    setLoading(true);
+    setSubmitting(true);
     try {
-      // Keep user signed in across browser restarts only if "Remember me" is checked
-      await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
+      const credential = await signInWithEmailAndPassword(auth, userEmail.trim(), password);
 
-      const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-      setUserCredential(credential);
+      const loggedInUser = credential.user;
 
-      // Redirect to intended page after successful sign-in
-      if (credential.user) {
+      if (loggedInUser) {
+        // Security Check: Require Gmail/Email verification before granting access
+        if (!loggedInUser.emailVerified) {
+          setUnverifiedUser(loggedInUser);
+          setLoginError(
+            'Your email is not verified yet. Please verify your email via Gmail before logging in.',
+          );
+          return;
+        }
+
+        // Sync verified user with MongoDB
+        if (loggedInUser.email) {
+          try {
+            const res = await fetch('/api/users/create-account', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                displayName: loggedInUser.displayName ?? 'Cosmetik Point User',
+                userNumber: loggedInUser.phoneNumber ?? '',
+                email: loggedInUser.email.toLowerCase(),
+                emailVerified: loggedInUser.emailVerified,
+                photoURL: loggedInUser.photoURL ?? '',
+              }),
+            });
+
+            if (!res.ok) {
+              console.warn('Failed to sync login user to DB:', res.status);
+            }
+          } catch (dbError: unknown) {
+            console.warn('Database sync error on login:', dbError);
+          }
+        }
+
         router.replace(redirectPath);
       }
     } catch (error: unknown) {
-      setAuthError(getFirebaseErrorMessage(error));
+      setLoginError(getLoginErrorMessage(error));
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
-  // Show loading spinner during authentication
-  if (loading) {
+  // Send a fresh verification email to the user's Gmail
+  const handleResendVerification = async (): Promise<void> => {
+    if (!unverifiedUser) return;
+
+    setResendingEmail(true);
+    setLoginError('');
+    setInfoMessage('');
+
+    try {
+      await sendEmailVerification(unverifiedUser);
+      const targetEmail = unverifiedUser.email;
+      await signOut(auth);
+      setUnverifiedUser(null);
+      setInfoMessage(
+        `Verification link sent to ${targetEmail}! Please check your Gmail (or Spam), verify your email, and then log in again.`,
+      );
+    } catch (error: unknown) {
+      setLoginError(getLoginErrorMessage(error));
+    } finally {
+      setResendingEmail(false);
+    }
+  };
+
+  if (authLoading || submitting) {
     return <Loading />;
   }
 
+  const displayError = loginError || authStateError?.message || '';
+
   return (
-    <section style={{ paddingTop: '2rem' }} className='container mx-auto px-4'>
-      <div className='min-h-screen flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8'>
-        <div className='max-w-md w-full bg-slate-200 p-6 rounded-lg shadow-lg'>
-          {/* Brand Logo & Heading */}
+    <div className='flex flex-col justify-center items-center min-h-screen pt-28 pb-10 px-4 bg-surface-muted text-ink font-sans'>
+      {/* Main Container */}
+      <div className='bg-surface border border-line p-6 w-full max-w-sm rounded-3xl shadow-lg'>
+        {/* Cosmetik Point Brand Heading */}
+        <h1 className='text-center text-3xl font-bold font-display text-ink mb-2'>
+          Cosmetik Point
+        </h1>
+        <p className='text-center text-ink-muted text-sm mb-6'>
+          Sign in to your beauty &amp; skincare account
+        </p>
+
+        {/* Login Form */}
+        <form className='space-y-4' onSubmit={handleFormSubmit} noValidate>
+          {/* Email Field */}
           <div>
-            <div className='user_icon'>
-              <img
-                className='mx-auto h-20 w-auto'
-                src='https://i.ibb.co/Ct43kdn/image-removebg-preview-6.png'
-                alt='Cosmetik Point Login'
-              />
-            </div>
-            <h1 className='mt-2 font-serif text-center text-3xl font-extrabold text-gray-900'>
-              Login to Cosmetik Point
-            </h1>
-          </div>
-
-          {/* Login Form */}
-          <form className='mt-8 space-y-6' onSubmit={handleFormSubmit} noValidate>
-            <div className='rounded-md shadow-sm space-y-3'>
-              {/* Email Input */}
-              <div>
-                <label htmlFor='email' className='block text-slate-700 text-sm font-medium mb-1'>
-                  Email address
-                </label>
-                <input
-                  id='email'
-                  name='email'
-                  type='email'
-                  autoComplete='email'
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className='appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm bg-white'
-                  placeholder='Email address'
-                />
-                {fieldErrors.email && (
-                  <p className='text-red-500 text-sm pt-1'>{fieldErrors.email}</p>
-                )}
-              </div>
-
-              {/* Password Input */}
-              <div>
-                <label htmlFor='password' className='block text-slate-700 text-sm font-medium mb-1'>
-                  Password
-                </label>
-                <input
-                  id='password'
-                  name='password'
-                  type='password'
-                  autoComplete='current-password'
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className='appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm bg-white'
-                  placeholder='Password'
-                />
-                {fieldErrors.password && (
-                  <p className='text-red-500 text-sm pt-1'>{fieldErrors.password}</p>
-                )}
-              </div>
-            </div>
-
-            {/* Remember Me & Forgot Password */}
-            <div className='block sm:flex items-center justify-between'>
-              <div className='flex items-center'>
-                <input
-                  id='remember-me'
-                  name='remember-me'
-                  type='checkbox'
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className='h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded'
-                />
-                <label htmlFor='remember-me' className='ml-2 block text-sm text-gray-900'>
-                  Remember me
-                </label>
-              </div>
-
-              <div className='text-sm pt-2 md:p-0'>
-                <Link
-                  href='/forgot-password'
-                  className='font-medium text-indigo-600 hover:text-indigo-500'
-                >
-                  Forgot your password?
-                </Link>
-              </div>
-            </div>
-
-            {/* Firebase Auth Error Alert */}
-            {authError && (
-              <p role='alert' className='text-red-600 text-sm text-center'>
-                {authError}
-              </p>
+            <input
+              type='email'
+              id='userEmail'
+              name='userEmail'
+              autoComplete='email'
+              value={userEmail}
+              onChange={(e) => setUserEmail(e.target.value)}
+              placeholder='Email address'
+              className='block w-full px-3.5 py-2.5 border border-line rounded-2xl focus:ring-2 focus:ring-brand/30 focus:border-brand focus:outline-none bg-surface-muted text-ink text-sm'
+            />
+            {fieldErrors.userEmail && (
+              <p className='text-red-500 text-xs mt-1'>{fieldErrors.userEmail}</p>
             )}
+          </div>
 
-            {/* Submit Button */}
-            <div>
-              <button
-                type='submit'
-                disabled={loading}
-                className='group relative w-full flex justify-center py-2.5 px-4 border border-transparent text-sm rounded-md text-white bg-blue-700 hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-500 font-bold hoverBtnSpacing disabled:opacity-50 cursor-pointer'
-              >
-                Sign In
-              </button>
+          {/* Password Field */}
+          <div>
+            <input
+              type='password'
+              id='password'
+              name='password'
+              autoComplete='current-password'
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder='Password'
+              className='block w-full px-3.5 py-2.5 border border-line rounded-2xl focus:ring-2 focus:ring-brand/30 focus:border-brand focus:outline-none bg-surface-muted text-ink text-sm'
+            />
+            {fieldErrors.password && (
+              <p className='text-red-500 text-xs mt-1'>{fieldErrors.password}</p>
+            )}
+          </div>
+
+          {/* Unverified / Error Alert + Resend Verification Button */}
+          {displayError && (
+            <div
+              role='alert'
+              className='rounded-2xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 text-center space-y-2'
+            >
+              <p>{displayError}</p>
+              {unverifiedUser && (
+                <button
+                  type='button'
+                  disabled={resendingEmail}
+                  onClick={handleResendVerification}
+                  className='inline-block rounded-full bg-brand hover:bg-brand-hover text-brand-foreground px-4 py-1.5 font-semibold transition cursor-pointer disabled:opacity-50'
+                >
+                  {resendingEmail ? 'Sending link...' : 'Resend Verification Email'}
+                </button>
+              )}
             </div>
-          </form>
+          )}
 
-          {/* Signup Redirect */}
-          <div className='mt-5 text-center'>
-            <Link className='text-blue-700 hover:text-blue-900 text-sm font-medium' href='/signup'>
-              Create a new account?
-            </Link>
-          </div>
+          {/* Success Info Notice */}
+          {infoMessage && (
+            <p
+              role='status'
+              className='rounded-2xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-700 text-center font-medium'
+            >
+              {infoMessage}
+            </p>
+          )}
 
-          {/* Social Login Options */}
-          <div className='flex items-center gap-6 justify-center py-4'>
-            <SocialLogin />
-            <span>|</span>
-            <FacebookLogin />
-          </div>
+          {/* Login Button */}
+          <button
+            type='submit'
+            disabled={submitting}
+            className='w-full bg-brand hover:bg-brand-hover text-brand-foreground py-2.5 rounded-full font-semibold focus:ring-2 focus:ring-brand/40 focus:outline-none disabled:opacity-50 transition-all cursor-pointer'
+          >
+            Log in
+          </button>
+        </form>
+
+        {/* Divider */}
+        <div className='flex items-center my-4'>
+          <div className='grow h-px bg-line' />
+          <span className='text-ink-muted text-xs px-2'>OR</span>
+          <div className='grow h-px bg-line' />
+        </div>
+
+        {/* Social Login Buttons */}
+        <div className='text-center flex items-center justify-center gap-5'>
+          <LoginWithGoogle />
+          <strong className='text-ink-muted'>||</strong>
+          <LoginWithFb />
         </div>
       </div>
-    </section>
+
+      {/* Sign-up & Forgot Password Links */}
+      <div className='mt-6 text-center flex flex-col items-center gap-2'>
+        <p className='text-sm text-ink-muted'>
+          Don&apos;t have an account?{' '}
+          <Link
+            href='/authentication/create-account'
+            className='text-brand font-semibold hover:underline'
+          >
+            Sign up
+          </Link>
+        </p>
+        <Link href='/password/forget' className='text-sm text-brand cursor-pointer hover:underline'>
+          Forgot password?
+        </Link>
+      </div>
+    </div>
   );
 }
 
 // ============================================================================
 // Exported Page Component
-// Wrapped in Suspense because Next.js 16 (cacheComponents: true) requires it
-// whenever `useSearchParams()` is used.
 // ============================================================================
 
 export default function Login(): ReactElement {

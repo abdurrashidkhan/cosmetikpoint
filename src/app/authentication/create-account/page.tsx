@@ -1,20 +1,21 @@
 'use client';
 
+import type { FormEvent, ReactElement } from 'react';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { FirebaseError } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
 import { auth } from '@/app/firebase.init';
 import LoginWithFb from '@/Components/authentication/Facebbok/LoginWithFb';
 import LoginWithGoogle from '@/Components/authentication/Google/LoginWithGoogle';
 import Loading from '@/Components/Common/Loading';
 import { useAuth } from '@/hooks/useAuth';
-import { FirebaseError } from 'firebase/app';
-import {
-    createUserWithEmailAndPassword,
-    sendEmailVerification,
-    updateProfile,
-} from 'firebase/auth';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import type { FormEvent, ReactElement } from 'react';
-import { useEffect, useState } from 'react';
 
 // ============================================================================
 // Types & Constants
@@ -27,7 +28,8 @@ interface SignUpFieldErrors {
   password?: string;
 }
 
-const EMAIL_PATTERN = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*$/;
+const EMAIL_PATTERN =
+  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*$/;
 
 // Matches standard Bangladesh mobile numbers (e.g. 017XXXXXXXX or +88017XXXXXXXX)
 const BD_PHONE_PATTERN = /^(?:\+?88)?01[3-9]\d{8}$/;
@@ -36,9 +38,6 @@ const BD_PHONE_PATTERN = /^(?:\+?88)?01[3-9]\d{8}$/;
 // Helper Functions
 // ============================================================================
 
-/**
- * Converts Firebase registration errors into readable user-facing messages.
- */
 function getSignUpErrorMessage(error: unknown): string {
   if (error instanceof FirebaseError) {
     switch (error.code) {
@@ -47,7 +46,7 @@ function getSignUpErrorMessage(error: unknown): string {
       case 'auth/invalid-email':
         return 'Please enter a valid email address.';
       case 'auth/weak-password':
-        return 'Password is too weak. Please use at least 6 characters.';
+        return 'Password is too weak. Use at least 6 characters.';
       default:
         return error.message;
     }
@@ -75,16 +74,20 @@ export default function SignUp(): ReactElement {
   // UI & feedback states
   const [fieldErrors, setFieldErrors] = useState<SignUpFieldErrors>({});
   const [authError, setAuthError] = useState<string>('');
+  const [successMessage, setSuccessMessage] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  // Redirect already-authenticated users to homepage
+  // Redirect only if authenticated AND verified (wait while submitting signup)
   useEffect(() => {
-    if (!authLoading && currentUser) {
-      router.replace('/');
+    if (!authLoading && !submitting && currentUser) {
+      const isPasswordProvider =
+        currentUser.providerData[0]?.providerId === 'password';
+      if (!isPasswordProvider || currentUser.emailVerified) {
+        router.replace('/');
+      }
     }
-  }, [authLoading, currentUser, router]);
+  }, [authLoading, submitting, currentUser, router]);
 
-  // Validate form inputs before calling Firebase
   const validateForm = (): boolean => {
     const errors: SignUpFieldErrors = {};
     const trimmedName = userName.trim();
@@ -100,7 +103,8 @@ export default function SignUp(): ReactElement {
     if (!trimmedPhone) {
       errors.userNumber = 'Mobile number is required';
     } else if (!BD_PHONE_PATTERN.test(trimmedPhone)) {
-      errors.userNumber = 'Enter a valid Bangladesh mobile number (e.g. 017XXXXXXXX)';
+      errors.userNumber =
+        'Enter a valid Bangladesh mobile number (e.g. 017XXXXXXXX)';
     }
 
     if (!trimmedEmail) {
@@ -119,10 +123,13 @@ export default function SignUp(): ReactElement {
     return Object.keys(errors).length === 0;
   };
 
-  // Create Firebase account, update display name, and sync user to MongoDB
-  const handleFormSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+  // Create Firebase account, send verification email, sync DB, then sign out
+  const handleFormSubmit = async (
+    event: FormEvent<HTMLFormElement>
+  ): Promise<void> => {
     event.preventDefault();
     setAuthError('');
+    setSuccessMessage('');
 
     if (!validateForm()) {
       return;
@@ -135,21 +142,21 @@ export default function SignUp(): ReactElement {
     setSubmitting(true);
     try {
       // 1. Create account in Firebase Auth
-      const credential = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
+      const credential = await createUserWithEmailAndPassword(
+        auth,
+        trimmedEmail,
+        password
+      );
 
-      // 2. Update display name on Firebase profile
+      // 2. Save display name
       await updateProfile(credential.user, {
         displayName: trimmedName,
       });
 
-      // 3. Send verification email (optional non-blocking)
-      try {
-        await sendEmailVerification(credential.user);
-      } catch (verifyError: unknown) {
-        console.warn('Could not send verification email:', verifyError);
-      }
+      // 3. Send verification email to user's Gmail
+      await sendEmailVerification(credential.user);
 
-      // 4. Sync safe user profile to MongoDB (do NOT send raw password)
+      // 4. Save user profile to MongoDB
       const userInfo = {
         displayName: trimmedName,
         userNumber: trimmedPhone,
@@ -173,12 +180,17 @@ export default function SignUp(): ReactElement {
         console.warn('Failed to insert user info:', dbError);
       }
 
-      // 5. Clear form and redirect to Cosmetik Point homepage
+      // 5. Sign out immediately so user cannot bypass email verification
+      await signOut(auth);
+
+      // 6. Clear form and show Gmail verification instructions
       setUserName('');
       setUserNumber('');
       setUserEmail('');
       setPassword('');
-      router.replace('/');
+      setSuccessMessage(
+        `Account created! We sent a verification link to ${trimmedEmail}. Please verify your Gmail first, then log in.`
+      );
     } catch (error: unknown) {
       setAuthError(getSignUpErrorMessage(error));
     } finally {
@@ -186,44 +198,43 @@ export default function SignUp(): ReactElement {
     }
   };
 
-  // Show loading spinner during initial auth check or account creation
   if (authLoading || submitting) {
     return <Loading />;
   }
 
   return (
-    <section>
-      <div className='container mx-auto bg-gray-50 px-2'>
-        <div className='flex justify-center items-center min-h-screen py-8'>
+    <section className='font-sans'>
+      <div className='container mx-auto bg-surface-muted px-2'>
+        <div className='flex justify-center items-center min-h-screen pt-28 pb-10'>
           {/* Main Container */}
-          <div className='bg-white border border-gray-300 p-6 w-full max-w-sm rounded-md shadow-sm'>
+          <div className='bg-surface border border-line p-6 w-full max-w-sm rounded-3xl shadow-lg'>
             {/* Cosmetik Point Brand Heading */}
-            <h1 className='text-center text-3xl font-bold font-serif text-gray-900 mb-2'>
+            <h1 className='text-center text-3xl font-bold font-display text-ink mb-2'>
               Cosmetik Point
             </h1>
 
             {/* Subtitle */}
-            <p className='text-center text-gray-500 text-sm mb-5'>
-              Create your account to shop authentic cosmetics &amp; skincare in Bangladesh.
+            <p className='text-center text-ink-muted text-sm mb-5'>
+              Create your account to shop authentic cosmetics &amp; skincare in
+              Bangladesh.
             </p>
 
             {/* Social Login Buttons */}
-            <div className='text-[#0095F6] font-semibold text-center flex items-center justify-center gap-5'>
+            <div className='text-center flex items-center justify-center gap-5'>
               <LoginWithGoogle />
-              <strong className='text-gray-400'>||</strong>
+              <strong className='text-ink-muted'>||</strong>
               <LoginWithFb />
             </div>
 
             {/* Divider */}
             <div className='flex items-center my-4'>
-              <div className='flex-grow h-px bg-gray-300' />
-              <span className='text-gray-400 text-sm px-2'>OR</span>
-              <div className='flex-grow h-px bg-gray-300' />
+              <div className='grow h-px bg-line' />
+              <span className='text-ink-muted text-xs px-2'>OR</span>
+              <div className='grow h-px bg-line' />
             </div>
 
             {/* Sign Up Form */}
             <form onSubmit={handleFormSubmit} className='space-y-3' noValidate>
-              {/* Full Name */}
               <div>
                 <input
                   type='text'
@@ -232,14 +243,15 @@ export default function SignUp(): ReactElement {
                   value={userName}
                   onChange={(e) => setUserName(e.target.value)}
                   placeholder='Full Name'
-                  className='block w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white text-gray-900'
+                  className='block w-full px-3.5 py-2.5 border border-line rounded-2xl focus:ring-2 focus:ring-brand/30 focus:border-brand focus:outline-none bg-surface-muted text-ink text-sm'
                 />
                 {fieldErrors.userName && (
-                  <p className='text-red-500 text-sm mt-1'>{fieldErrors.userName}</p>
+                  <p className='text-red-500 text-xs mt-1'>
+                    {fieldErrors.userName}
+                  </p>
                 )}
               </div>
 
-              {/* Mobile Number (`type="tel"` preserves leading 0 in BD numbers) */}
               <div>
                 <input
                   type='tel'
@@ -248,14 +260,15 @@ export default function SignUp(): ReactElement {
                   value={userNumber}
                   onChange={(e) => setUserNumber(e.target.value)}
                   placeholder='Mobile Number (e.g. 017XXXXXXXX)'
-                  className='block w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white text-gray-900'
+                  className='block w-full px-3.5 py-2.5 border border-line rounded-2xl focus:ring-2 focus:ring-brand/30 focus:border-brand focus:outline-none bg-surface-muted text-ink text-sm'
                 />
                 {fieldErrors.userNumber && (
-                  <p className='text-red-500 text-sm mt-1'>{fieldErrors.userNumber}</p>
+                  <p className='text-red-500 text-xs mt-1'>
+                    {fieldErrors.userNumber}
+                  </p>
                 )}
               </div>
 
-              {/* Email Address */}
               <div>
                 <input
                   type='email'
@@ -264,14 +277,15 @@ export default function SignUp(): ReactElement {
                   value={userEmail}
                   onChange={(e) => setUserEmail(e.target.value)}
                   placeholder='Email address'
-                  className='block w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white text-gray-900'
+                  className='block w-full px-3.5 py-2.5 border border-line rounded-2xl focus:ring-2 focus:ring-brand/30 focus:border-brand focus:outline-none bg-surface-muted text-ink text-sm'
                 />
                 {fieldErrors.userEmail && (
-                  <p className='text-red-500 text-sm mt-1'>{fieldErrors.userEmail}</p>
+                  <p className='text-red-500 text-xs mt-1'>
+                    {fieldErrors.userEmail}
+                  </p>
                 )}
               </div>
 
-              {/* Password */}
               <div>
                 <input
                   type='password'
@@ -280,24 +294,45 @@ export default function SignUp(): ReactElement {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder='Password'
-                  className='block w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white text-gray-900'
+                  className='block w-full px-3.5 py-2.5 border border-line rounded-2xl focus:ring-2 focus:ring-brand/30 focus:border-brand focus:outline-none bg-surface-muted text-ink text-sm'
                 />
                 {fieldErrors.password && (
-                  <p className='text-red-500 text-sm mt-1'>{fieldErrors.password}</p>
+                  <p className='text-red-500 text-xs mt-1'>
+                    {fieldErrors.password}
+                  </p>
                 )}
               </div>
 
-              {/* Firebase Error Message */}
+              {/* Error Alert */}
               {authError && (
-                <p role='alert' className='text-red-600 text-sm text-center'>
+                <p
+                  role='alert'
+                  className='rounded-2xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 text-center'
+                >
                   {authError}
                 </p>
+              )}
+
+              {/* Success Notice with Go to Login Link */}
+              {successMessage && (
+                <div
+                  role='status'
+                  className='rounded-2xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-700 text-center space-y-2'
+                >
+                  <p className='font-medium'>{successMessage}</p>
+                  <Link
+                    href='/authentication/login'
+                    className='inline-block rounded-full bg-brand hover:bg-brand-hover text-brand-foreground px-4 py-1.5 font-semibold transition'
+                  >
+                    Go to Login
+                  </Link>
+                </div>
               )}
 
               <button
                 type='submit'
                 disabled={submitting}
-                className='w-full bg-blue-600 text-white py-2 rounded-md font-semibold hover:bg-blue-700 disabled:opacity-50 transition-all cursor-pointer'
+                className='w-full bg-brand hover:bg-brand-hover text-brand-foreground py-2.5 rounded-full font-semibold disabled:opacity-50 transition-all cursor-pointer'
               >
                 Sign up
               </button>
@@ -305,21 +340,21 @@ export default function SignUp(): ReactElement {
 
             {/* Terms and Policies */}
             <div>
-              <p className='text-xs text-gray-500 text-center mt-4'>
-                By creating an account with Cosmetik Point, your details are kept secure for order
-                updates and delivery across Bangladesh.
+              <p className='text-xs text-ink-muted text-center mt-4'>
+                By creating an account with Cosmetik Point, your details are
+                kept secure for order updates and delivery across Bangladesh.
               </p>
-              <p className='text-xs text-gray-500 text-center mt-2'>
+              <p className='text-xs text-ink-muted text-center mt-2'>
                 By signing up, you agree to our{' '}
-                <Link href='/terms' className='text-blue-500 hover:underline'>
+                <Link href='/terms' className='text-brand hover:underline'>
                   Terms
                 </Link>
                 ,{' '}
-                <Link href='/privacy' className='text-blue-500 hover:underline'>
+                <Link href='/privacy' className='text-brand hover:underline'>
                   Privacy Policy
                 </Link>
                 , and{' '}
-                <Link href='/cookies' className='text-blue-500 hover:underline'>
+                <Link href='/cookies' className='text-brand hover:underline'>
                   Cookies Policy
                 </Link>
                 .
@@ -328,11 +363,11 @@ export default function SignUp(): ReactElement {
 
             {/* Footer Section */}
             <div className='mt-6 text-center'>
-              <p className='text-sm'>
+              <p className='text-sm text-ink-muted'>
                 Have an account?{' '}
                 <Link
                   href='/authentication/login'
-                  className='text-blue-500 font-medium hover:underline'
+                  className='text-brand font-semibold hover:underline'
                 >
                   Log in
                 </Link>
